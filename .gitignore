@@ -1,0 +1,22 @@
+# CCS C compiler build artifacts
+*.o
+*.err
+*.lst
+*.sym
+*.esym
+*.cof
+*.hex
+*.tre
+*.sta
+*.rom
+*.cod
+*.h#
+*.ccspjt
+*.pjt
+
+# Editor / tooling
+.claude/
+
+# External library copied locally only to build the servo example
+examples/servos/servo.c
+examples/servos/servo.h
