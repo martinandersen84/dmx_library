@@ -42,11 +42,8 @@ void DMXInit(int16 start_channel)
    dmx_got_frame = FALSE;
 #endif
 
-   /* The UART runs since startup: bytes received before now may be waiting,
-      with an overrun. Discard them so the first frame starts at a real BREAK. */
-   while(kbhit(DMX_STREAM))
-      fgetc(DMX_STREAM);
-
+   /* Bytes received before now (even with an overrun) are discarded by the
+      ISR: it starts in DMX_WAIT_BREAK and drops the frame on OERR. */
    enable_interrupts(DMX_INT);
 }
 
@@ -88,18 +85,21 @@ int1 DMXSignalPresent(void)
 {
 #if DMX_FAILSAFE_MS > 0
    int16 last;
-   int1  got;
-   int1  enabled = interrupt_enabled(DMX_INT);
+
+   if(!dmx_got_frame)
+      return FALSE;
 
    disable_interrupts(DMX_INT);   // 16-bit value written by the ISR: read it whole
    last = dmx_last_tick;
-   got  = dmx_got_frame;
-   if(enabled)
-      enable_interrupts(DMX_INT);
+   enable_interrupts(DMX_INT);
 
-   if(!got)
-      return FALSE;
-   return ((int16)(get_ticks() - last) < DMX_FAILSAFE_MS);
+   if((int16)(get_ticks() - last) < DMX_FAILSAFE_MS)
+      return TRUE;
+
+   /* Lost. Latch it until the next frame: the 16-bit tick count wraps every
+      65.5 s and the difference would look recent again. */
+   dmx_got_frame = FALSE;
+   return FALSE;
 #else
    return TRUE;
 #endif
@@ -112,7 +112,6 @@ int1 DMXSignalPresent(void)
 //  the ISR keeps overwriting this same buffer with the newest frame and never
 //  touches the one the application may be reading.
 ///////////////////////////////////////////////////////////////////////////////
-#inline
 void dmx_commit(void)
 {
    int8 next;
@@ -158,9 +157,14 @@ void dmx_rx_isr(void)
    data  = fgetc(DMX_STREAM);   // read the byte (CCS captures status, clears OERR)
    error = RS232_ERRORS;        // UART status right after the read
 
-   /* Lost bytes: the channel count is wrong from here on -> drop the frame. */
+   /* Lost bytes: the channel count is wrong from here on -> drop the frame.
+      This byte is stale too (even if it carries a framing error, it is an old
+      BREAK whose frame was lost): wait for the next one. */
    if(error & DMX_OVERRUN_ERROR)
+   {
       dmx_rx_mode = DMX_WAIT_BREAK;
+      return;
+   }
 
    if(error & DMX_FRAME_ERROR)
    {

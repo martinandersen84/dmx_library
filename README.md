@@ -56,8 +56,12 @@ Details that matter in practice:
   frames are dropped; `DMXKbhit()` still reports the newest.
 - **Errors.** A framing error with data other than `0x00` is noise, and a UART
   overrun means bytes were lost: in both cases the packet is dropped instead of
-  delivering channels shifted to the wrong place. `DMXInit()` empties the UART
-  first, so starting the PIC while DMX is already flowing is safe.
+  delivering channels shifted to the wrong place. This also covers bytes left
+  in the UART before `DMXInit()`, so starting the PIC while DMX is already
+  flowing is safe.
+- **Fail-safe.** Once the signal is lost, `DMXSignalPresent()` stays FALSE
+  until the next frame (the 16-bit tick count wraps every 65.5 s; version 0.1
+  reported a signal again for half a second after about 66 s without DMX).
 
 ## Hardware
 
@@ -172,16 +176,19 @@ through a USB-UART adapter (250 kbaud 8N2, BREAK of about 1 ms, start code +
 | Test | Result |
 |---|---|
 | Base 1, window of 8 | All channels correct, no frames lost, signal present |
-| PIC started while DMX is flowing (8 times) | First frame always aligned |
+| PIC started while DMX is flowing (12 times) | First frame always aligned |
 | Base 509 + window of 8 (past channel 512) | Channels 509–512 received, the rest read 0 |
 | Base 20, controller sending only 24 channels | Channels 20–24 received, the rest read 0 |
 | Application reading every 150 ms (a frame every ~60 ms) | Reads the newest frame every time, never mixed data |
-| Fail-safe | FALSE before the first frame, TRUE with DMX, FALSE ~500 ms after it stops |
+| Fail-safe | FALSE before the first frame, TRUE with DMX, FALSE ~500 ms after it stops and still FALSE 75 s later |
 
 Version 0.1 failed the last four tests: no frames at all with the window past
 the end of the universe, `DMXKbhit()` reporting no data when the application
 fell behind, the first frame shifted by one channel in 1 of 4 starts, and the
 fail-safe reporting a signal before any frame had arrived.
+
+Code size: the fixes add 77 words of ROM and 2 bytes of RAM to version 0.1
+(907 -> 984 words for a test program on a PIC16F1825).
 
 Not tested yet: a real RS-485 bus and console, and reception while driving
 servos (interrupt load).
