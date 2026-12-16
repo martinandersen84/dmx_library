@@ -37,7 +37,6 @@
 
 /* --------------------------------- DMX ------------------------------------ */
 #define DMX_UART_NUM      1                // EUSART #1 (INT_RDA)
-#define DMX_RCV           PIN_B5           // UxRX pin (adjust to your board)
 #define DMX_WINDOW        8                // 4 lock + 4 position channels
 #define DMX_BUFFERS       2
 #define DMX_FAILSAFE_MS   500              // stop moving if no DMX for 500 ms

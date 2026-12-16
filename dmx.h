@@ -51,16 +51,15 @@
  #define DMX_UART_NUM     1           // EUSART number to use (1..4). Most
 #endif                                // PIC16F1 parts have only one -> leave 1.
 
-#ifndef DMX_RCV
- #define DMX_RCV          PIN_C7      // UxRX pin (RS-485 transceiver RO output)
-#endif
-
 #ifndef DMX_WINDOW
  #define DMX_WINDOW       8           // number of consecutive channels this node reads
 #endif
 
 #ifndef DMX_BUFFERS
  #define DMX_BUFFERS      2           // ring buffers (2 = double buffering)
+#endif
+#if DMX_BUFFERS < 2
+ #error "DMX_BUFFERS must be 2 or more (one buffer is always being filled by the ISR)"
 #endif
 
 #ifndef DMX_FAILSAFE_MS
@@ -102,6 +101,9 @@
  * NOTE: if your CCS version names the error variable differently, adjust here
  * (check the generated .lst). */
 #define DMX_FRAME_ERROR   0x04
+/* Overrun bit (RCSTA<1> = OERR): bytes were lost, so the channel count of the
+ * current frame can no longer be trusted. */
+#define DMX_OVERRUN_ERROR 0x02
 
 /* Timer used only for the fail-safe time base (when DMX_FAILSAFE_MS > 0).
  * CCS derives the timer setup from the system clock, so this stays portable
@@ -127,6 +129,7 @@ int16          dmx_channel;                           // current channel counter
 dmx_rx_mode_t  dmx_rx_mode;                           // receiver state
 #if DMX_FAILSAFE_MS > 0
 int16          dmx_last_tick;                         // timestamp of last full frame
+int1           dmx_got_frame;                         // a frame has arrived since DMXInit()
 #endif
 
 /* ---------------------------------------------------------------------------
@@ -142,10 +145,15 @@ void DMXInit(int16 start_channel);
 int1 DMXKbhit(void);
 
 /* Copy the oldest unread window into 'dst' ('count' bytes). If count > DMX_WINDOW
- * the extra bytes are zero-filled. Advances the ring buffer. */
+ * the extra bytes are zero-filled. Advances the ring buffer.
+ * Channels of the window that the controller did not send (short universe, or a
+ * window running past channel 512) read as 0. If the application falls behind,
+ * frames are dropped but the newest one is kept: it is delivered as soon as a
+ * buffer is free. */
 void DMXGetd(int8 *dst, int16 count);
 
-/* FALSE when no valid frame has arrived for more than DMX_FAILSAFE_MS.
+/* FALSE when no valid frame has arrived for more than DMX_FAILSAFE_MS, and
+ * also before the first frame after DMXInit().
  * Always TRUE when the fail-safe is disabled (DMX_FAILSAFE_MS == 0).
  * Use it as a safety interlock: no signal -> do not drive actuators. */
 int1 DMXSignalPresent(void);

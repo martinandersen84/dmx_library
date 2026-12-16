@@ -6,7 +6,6 @@
 ////                                                                          ////
 //// Typical use:                                                            ////
 ////     #define DMX_UART_NUM 1                                               ////
-////     #define DMX_RCV      PIN_B5                                          ////
 ////     #define DMX_WINDOW   8                                               ////
 ////     #include "dmx.c"                                                     ////
 ////     ...                                                                  ////
@@ -33,13 +32,20 @@ void DMXInit(int16 start_channel)
    if(start_channel > DMX_MAX_CHANNELS) start_channel = DMX_MAX_CHANNELS;
    dmx_start_channel = start_channel;
 
+   disable_interrupts(DMX_INT);
    dmx_rx_mode = DMX_WAIT_BREAK;
    dmx_next_in = dmx_next_out = 0;
    dmx_channel = 0;
 
 #if DMX_FAILSAFE_MS > 0
    dmx_last_tick = get_ticks();
+   dmx_got_frame = FALSE;
 #endif
+
+   /* The UART runs since startup: bytes received before now may be waiting,
+      with an overrun. Discard them so the first frame starts at a real BREAK. */
+   while(kbhit(DMX_STREAM))
+      fgetc(DMX_STREAM);
 
    enable_interrupts(DMX_INT);
 }
@@ -81,16 +87,55 @@ void DMXGetd(int8 *dst, int16 count)
 int1 DMXSignalPresent(void)
 {
 #if DMX_FAILSAFE_MS > 0
-   return ((int16)(get_ticks() - dmx_last_tick) < DMX_FAILSAFE_MS);
+   int16 last;
+   int1  got;
+   int1  enabled = interrupt_enabled(DMX_INT);
+
+   disable_interrupts(DMX_INT);   // 16-bit value written by the ISR: read it whole
+   last = dmx_last_tick;
+   got  = dmx_got_frame;
+   if(enabled)
+      enable_interrupts(DMX_INT);
+
+   if(!got)
+      return FALSE;
+   return ((int16)(get_ticks() - last) < DMX_FAILSAFE_MS);
 #else
    return TRUE;
 #endif
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// dmx_commit() - called from the ISR only
+//  Hands the window being filled to the application. If the ring is full (the
+//  application has not read the previous frames) the index does not advance:
+//  the ISR keeps overwriting this same buffer with the newest frame and never
+//  touches the one the application may be reading.
+///////////////////////////////////////////////////////////////////////////////
+#inline
+void dmx_commit(void)
+{
+   int8 next;
+
+   next = dmx_next_in + 1;
+   if(next >= DMX_BUFFERS)
+      next = 0;
+   if(next != dmx_next_out)
+      dmx_next_in = next;
+
+#if DMX_FAILSAFE_MS > 0
+   dmx_last_tick = get_ticks();
+   dmx_got_frame = TRUE;
+#endif
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // DMX receive ISR
 //  Fires on every received byte. State machine:
-//   - BREAK : a byte flagged with a FRAMING ERROR marks the start of a frame.
+//   - BREAK : a 0x00 byte flagged with a FRAMING ERROR marks the start of a
+//             frame. If the previous frame ended before completing the window
+//             (short universe), what it brought is committed now.
+//   - OVERRUN: bytes were lost, the frame is dropped.
 //   - START : the first byte after the break is the START CODE (slot 0).
 //   - DATA  : count channels; store only those inside the window
 //             [base, base + DMX_WINDOW).
@@ -108,14 +153,26 @@ void dmx_rx_isr(void)
 {
    int8 data;
    int8 error;
+   int8 i;
 
    data  = fgetc(DMX_STREAM);   // read the byte (CCS captures status, clears OERR)
    error = RS232_ERRORS;        // UART status right after the read
 
-   /* A framing error means the DMX BREAK -> begin a new frame. */
+   /* Lost bytes: the channel count is wrong from here on -> drop the frame. */
+   if(error & DMX_OVERRUN_ERROR)
+      dmx_rx_mode = DMX_WAIT_BREAK;
+
    if(error & DMX_FRAME_ERROR)
    {
-      dmx_rx_mode = DMX_WAIT_START;
+      if(data == 0x00)
+      {
+         /* DMX BREAK. A frame shorter than the window end is committed here. */
+         if((dmx_rx_mode == DMX_WAIT_DATA) && (dmx_channel > dmx_start_channel))
+            dmx_commit();
+         dmx_rx_mode = DMX_WAIT_START;
+      }
+      else
+         dmx_rx_mode = DMX_WAIT_BREAK;   // framing error with data: noise, drop the frame
       return;
    }
 
@@ -130,6 +187,8 @@ void dmx_rx_isr(void)
          {
             dmx_channel = 1;              // next byte will be channel 1
             dmx_rx_mode = DMX_WAIT_DATA;
+            for(i=0; i<DMX_WINDOW; i++)   // channels the controller does not send read as 0
+               dmx_rx_data[dmx_next_in][i] = 0x00;
          }
          else
             dmx_rx_mode = DMX_WAIT_BREAK; // unsupported start code -> drop frame
@@ -148,11 +207,7 @@ void dmx_rx_isr(void)
             break (no need to keep counting the remaining channels). */
          if(dmx_channel >= (dmx_start_channel + DMX_WINDOW))
          {
-         #if DMX_FAILSAFE_MS > 0
-            dmx_last_tick = get_ticks();
-         #endif
-            if(++dmx_next_in >= DMX_BUFFERS)
-               dmx_next_in = 0;
+            dmx_commit();
             dmx_rx_mode = DMX_WAIT_BREAK;
          }
          break;
