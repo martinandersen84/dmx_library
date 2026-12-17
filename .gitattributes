@@ -1,0 +1,4 @@
+# CCS C necesita fin de linea CRLF: con LF algunas expresiones del
+# preprocesador fallan (p. ej. getenv en #elif da Error 27).
+*.c text eol=crlf
+*.h text eol=crlf
