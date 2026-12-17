@@ -93,11 +93,11 @@ int1 DMXSignalPresent(void)
    last = dmx_last_tick;
    enable_interrupts(DMX_INT);
 
-   if((int16)(get_ticks() - last) < DMX_FAILSAFE_MS)
+   if((int16)(get_ticks() - last) < DMX_FAILSAFE_TICKS)
       return TRUE;
 
    /* Lost. Latch it until the next frame: the 16-bit tick count wraps every
-      65.5 s and the difference would look recent again. */
+      45-67 s (depending on the clock) and the difference would look recent again. */
    dmx_got_frame = FALSE;
    return FALSE;
 #else

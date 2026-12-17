@@ -65,6 +65,9 @@
 #ifndef DMX_FAILSAFE_MS
  #define DMX_FAILSAFE_MS  500         // ms without a valid frame before the signal
 #endif                                // is considered lost (0 = disable fail-safe)
+#if DMX_FAILSAFE_MS > 20000
+ #error "DMX_FAILSAFE_MS must be 20000 or less (the 16-bit tick count must not wrap)"
+#endif
 
 #ifndef DMX_START_CODE
  #define DMX_START_CODE   0x00        // accepted start code (0x00 = standard dimmer data)
@@ -113,6 +116,10 @@
   #define DMX_TIMER       2           // a free timer (servos use Timer1 + CCP1)
  #endif
  #use timer(TIMER=DMX_TIMER, TICK=1ms, BITS=16, ISR)
+ /* CCS picks the nearest tick it can make, not exactly 1 ms (1.024 ms at
+    8-32 MHz, 0.683 ms at 48 MHz): convert the timeout with the real tick rate
+    (TICKS_PER_SECOND comes from #use timer). */
+ #define DMX_FAILSAFE_TICKS ((int16)(((int32)DMX_FAILSAFE_MS * TICKS_PER_SECOND + 500) / 1000))
 #endif
 
 /* Receiver state machine phases. */

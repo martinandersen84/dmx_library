@@ -60,8 +60,13 @@ Details that matter in practice:
   in the UART before `DMXInit()`, so starting the PIC while DMX is already
   flowing is safe.
 - **Fail-safe.** Once the signal is lost, `DMXSignalPresent()` stays FALSE
-  until the next frame (the 16-bit tick count wraps every 65.5 s; version 0.1
-  reported a signal again for half a second after about 66 s without DMX).
+  until the next frame (the 16-bit tick count wraps every 45-67 s, depending on
+  the clock; version 0.1 reported a signal again for half a second after about
+  66 s without DMX).
+- **Timeout in real milliseconds at any clock.** CCS cannot make an exact 1 ms
+  tick (it gives 1.024 ms at 8-32 MHz and 0.683 ms at 48 MHz), so the library
+  converts `DMX_FAILSAFE_MS` with the real tick rate. Before, the timeout was
+  counted in ticks: 512 ms at 32 MHz and 341 ms at 48 MHz for a setting of 500.
 
 ## Hardware
 
@@ -89,7 +94,7 @@ Define any of these **before** `#include "dmx.c"`:
 | `DMX_UART_NUM`    | `1`       | EUSART to use (1–4). Most PIC16F1 have only one.           |
 | `DMX_WINDOW`      | `8`       | Number of consecutive channels this node reads.            |
 | `DMX_BUFFERS`     | `2`       | Ring buffers (2 or more; 2 = double buffering).            |
-| `DMX_FAILSAFE_MS` | `500`     | ms without a valid frame before signal is "lost". `0` disables the fail-safe (and frees its timer). |
+| `DMX_FAILSAFE_MS` | `500`     | ms without a valid frame before signal is "lost" (up to 20000). `0` disables the fail-safe (and frees its timer). |
 | `DMX_TIMER`       | `2`       | Timer for the fail-safe time base (when enabled).          |
 | `DMX_START_CODE`  | `0x00`    | Accepted start code.                                       |
 | `DMX_ENABLE`      | *(unset)* | Optional pin driving the transceiver `/RE`.                |
